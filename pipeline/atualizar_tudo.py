@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 from attendance_consultaja import build_attendance, find_latest
 from config import USAR_RDS, CHECKLIST_REAL_PATH, DADOS_FONTE_DIR, INDEX_HTML_PATH, PIPELINE_DIR, XLSX_PATH
 from render_index import upsert_last_update, upsert_pagas, upsert_raw
-from fonte_rds import _dt, carregar_rds, mesclar_raw, pagas_rds
+from fonte_rds import _dt, carregar_rds, congelar_pagas, inicio_rds, mesclar_raw, pagas_publicadas, pagas_rds
 from transform_ocupacao import build_pagas, build_raw
 
 # Desde a migração pro GitHub Actions (2026-09-21), o runner roda em UTC --
@@ -83,8 +83,11 @@ def main() -> int:
             from datetime import datetime as _dtm
             rds = carregar_rds(CHECKLIST_REAL_PATH, warnings)
             fim_xlsx = max(_dt(r[3]) for r in rows)
-            rows = mesclar_raw(rows, rds, _dtm(2026, 9, 1), attendance, warnings)
-            pagas.update(pagas_rds(rds, fim_xlsx, attendance, warnings))
+            rows = mesclar_raw(rows, rds, inicio_rds(CHECKLIST_REAL_PATH), attendance, warnings)  # inicio real da janela do RDS (anda 1 mes por mes)
+            novas_pagas = pagas_rds(rds, fim_xlsx, attendance, warnings)
+            antigas_pagas = pagas_publicadas(INDEX_HTML_PATH, warnings)  # lido ANTES de regravar o index
+            pagas.update(novas_pagas)
+            congelar_pagas(pagas, novas_pagas, antigas_pagas, warnings)  # mes que saiu da janela do RDS fica como publicado
         else:
             warnings.append("RDS desligado (USAR_RDS=False) ou checklist_real.json ausente -- slots vieram so da planilha checklist-captacao.")
 
