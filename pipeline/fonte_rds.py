@@ -63,6 +63,18 @@ def inicio_rds(json_path: Path) -> datetime:
     return max(ini, datetime(2026, 9, 1))
 
 
+def _cps_planilha(curso: str, turma_full: str, modulo: str, iso: str) -> int | None:
+    """Regulares de CPS (tabela regras_agenda_cps_v3_4 final) para linha da planilha; None = sem regra."""
+    p = str(AGENDAS_PAC_REAL_PIPELINE_DIR)
+    if p not in sys.path:
+        sys.path.insert(0, p)
+    import regra_slots_cps as c
+    cfg = c._carregar()
+    if cfg is None or iso < (cfg.get("a_partir_de") or ""):
+        return None
+    return c.regulares_novos({"especialidade": curso, "turma": turma_full, "modulo": modulo}, cfg)
+
+
 def regra_unica_planilha(rows: list[list], warnings: list[str]) -> list[list]:
     """Aplica a regra unica as linhas da PLANILHA (datas antes do RDS): sp = st = regulares da tabela, se = 0.
     Sem regra (Derm One, M1/M20, Online, curso fora da tabela) a linha fica como a planilha."""
@@ -75,6 +87,8 @@ def regra_unica_planilha(rows: list[list], warnings: list[str]) -> list[list]:
         m = u._RE_TURMA.match(str(r[0]).strip())
         iso = _dt(r[3]).strftime("%Y-%m-%d")
         v = u.regulares(cfg, m.group(2), m.group(1), m.group(3), r[2]) if m and iso >= ini else None
+        if m and m.group(2) == "CPS":  # Campinas: regra propria (regras_slots_cps.json), tambem no historico
+            v = _cps_planilha(m.group(1), str(r[0]).strip(), r[2], iso)
         if v is None:
             saida.append(r)
             continue
@@ -97,6 +111,8 @@ def carregar_rds(json_path: Path, warnings: list[str]) -> dict[tuple[str, str], 
     u, cfg = _unica()
     if u is not None:
         novas = u.aplicar(originais, warnings)  # so regulares: previstos = total, overbooking = 0
+        cps, _bsb = _regras()
+        novas = cps(novas, warnings)  # Campinas: regra propria sobrescreve so as linhas de CPS
     else:
         cps, bsb = _regras()
         novas = bsb(cps(originais, warnings), warnings)
